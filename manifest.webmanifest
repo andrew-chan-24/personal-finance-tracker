@@ -1,0 +1,10 @@
+{
+  "name": "Goodroot — personal finance",
+  "short_name": "Goodroot",
+  "description": "A private, local-first personal finance tracker.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f7f8f5",
+  "theme_color": "#12372a",
+  "icons": []
+}
