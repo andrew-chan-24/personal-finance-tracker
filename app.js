@@ -759,10 +759,17 @@ function renderCategories() {
     name.textContent = depth ? `↳ ${category.name}` : category.name;
     const edit = document.createElement("button");
     edit.type = "button";
+    edit.className = "category-edit";
     edit.textContent = "Edit";
     edit.setAttribute("aria-label", `Edit ${category.name} ${depth ? "subcategory" : "category"}`);
     edit.addEventListener("click", () => openCategoryDialog(category));
-    row.append(name, edit);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "category-delete";
+    remove.textContent = "Delete";
+    remove.setAttribute("aria-label", `Delete ${category.name} ${depth ? "subcategory" : "category"}`);
+    remove.addEventListener("click", () => openCategoryDeleteDialog(category));
+    row.append(name, edit, remove);
     group.append(row);
     for (const child of vault.categories.filter((item) => item.parentId === category.id)) {
       appendBranch(child, group, depth + 1);
@@ -774,6 +781,76 @@ function renderCategories() {
     appendBranch(parent, group, 0);
     host.append(group);
   }
+}
+
+function categoryHasReferences(categoryId) {
+  return vault.transactions.some((item) => item.categoryId === categoryId) ||
+    vault.recurring.some((item) => item.categoryId === categoryId) ||
+    vault.budgets.some((item) => item.categoryId === categoryId);
+}
+
+function deleteCategoryFromVault(category, replacementId = null) {
+  const parent = category.parentId ? categoryById(category.parentId) : null;
+  const children = vault.categories.filter((item) => item.parentId === category.id);
+  let destination = parent;
+
+  if (!parent && (children.length || categoryHasReferences(category.id))) {
+    destination = categoryById(replacementId);
+    if (!destination || destination.id === category.id || destination.parentId ||
+      (children.length && destination.name.toLocaleLowerCase() === "miscellaneous")) {
+      throw new Error("Choose a valid replacement top-level category.");
+    }
+  }
+  if (category.parentId && !parent) throw new Error("This subcategory has no valid parent category.");
+
+  if (destination) {
+    for (const item of [...vault.transactions, ...vault.recurring, ...vault.budgets]) {
+      if (item.categoryId === category.id) item.categoryId = destination.id;
+    }
+    for (const child of children) child.parentId = destination.id;
+  }
+  vault.categories = vault.categories.filter((item) => item.id !== category.id);
+}
+
+let pendingCategoryDeletionId = null;
+
+function openCategoryDeleteDialog(category) {
+  const parent = category.parentId ? categoryById(category.parentId) : null;
+  if (category.parentId) {
+    if (!parent) {
+      window.alert("This subcategory has no valid parent category and cannot be safely deleted.");
+      return;
+    }
+    const children = vault.categories.filter((item) => item.parentId === category.id).length;
+    const warning = `Delete "${category.name}"? Its transactions, recurring entries, and budgets will be moved to "${parent.name}"${children ? `, and its ${children} child categor${children === 1 ? "y will" : "ies will"} be moved under that parent` : ""}.`;
+    if (!window.confirm(warning)) return;
+    deleteCategoryFromVault(category);
+    void persistAndRender();
+    return;
+  }
+
+  const children = vault.categories.filter((item) => item.parentId === category.id);
+  const hasReferences = categoryHasReferences(category.id);
+  if (!children.length && !hasReferences) {
+    if (!window.confirm(`Delete "${category.name}"? This category has no transactions, recurring entries, budgets, or subcategories.`)) return;
+    deleteCategoryFromVault(category);
+    void persistAndRender();
+    return;
+  }
+
+  const replacements = vault.categories.filter((item) =>
+    !item.parentId && item.id !== category.id &&
+    !(children.length && item.name.toLocaleLowerCase() === "miscellaneous"));
+  if (!replacements.length) {
+    window.alert("Add another top-level category before deleting this one so its contents can be kept.");
+    return;
+  }
+
+  pendingCategoryDeletionId = category.id;
+  $("category-delete-copy").textContent = `Deleting "${category.name}" requires a replacement. Its transactions, recurring entries, and budgets will be moved there, and its subcategories will be moved under it.`;
+  renderSelect($("category-replacement"), replacements, "Choose a replacement category");
+  $("category-delete-error").textContent = "";
+  $("category-delete-dialog").showModal();
 }
 
 function renderBudgets(monthTransactions) {
@@ -1160,6 +1237,30 @@ function bindEvents() {
   });
   $("category-button").addEventListener("click", () => openCategoryDialog(null));
   $("recurring-button").addEventListener("click", () => openTransactionDialog(null, true));
+  $("category-delete-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const category = categoryById(pendingCategoryDeletionId);
+    const replacementId = $("category-replacement").value;
+    if (!category || !replacementId) {
+      showError($("category-delete-error"), "Choose a replacement category.");
+      return;
+    }
+    const replacement = categoryById(replacementId);
+    if (!replacement || replacement.parentId || replacement.id === category.id) {
+      showError($("category-delete-error"), "Choose a different top-level category.");
+      return;
+    }
+    const children = vault.categories.filter((item) => item.parentId === category.id);
+    if (children.length && replacement.name.toLocaleLowerCase() === "miscellaneous") {
+      showError($("category-delete-error"), "Miscellaneous cannot contain subcategories. Choose another category.");
+      return;
+    }
+    if (!window.confirm(`Delete "${category.name}" and move its contents to "${replacement.name}"?`)) return;
+    deleteCategoryFromVault(category, replacement.id);
+    pendingCategoryDeletionId = null;
+    $("category-delete-dialog").close();
+    await persistAndRender();
+  });
   $("transaction-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const amount = Number($("transaction-amount").value);
