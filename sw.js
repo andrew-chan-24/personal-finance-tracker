@@ -1,5 +1,5 @@
 "use strict";
-const CACHE_NAME = "goodroot-shell-v11";
+const CACHE_NAME = "goodroot-shell-v12";
 const SHELL = ["./", "./index.html", "./styles.css", "./app.js", "./manifest.webmanifest"];
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));
