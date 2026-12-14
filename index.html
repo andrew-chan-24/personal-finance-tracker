@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101d2b">
+  <meta name="description" content="Build steady momentum with a private, local-first personal finance tracker.">
+  <title>Momentum — personal finance</title>
+  <link rel="icon" type="image/svg+xml" href="assets/momentum-icon.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/momentum-icon-192.png">
+  <link rel="apple-touch-icon" href="assets/momentum-icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#" aria-label="Momentum home"><img class="brand-mark" src="assets/momentum-icon.svg" alt=""> Momentum</a>
+    <div class="top-actions"><button class="button button-light" id="change-passphrase-button" type="button" hidden>Change passphrase</button><button class="button button-light" id="backup-button">Encrypted backup</button><button class="icon-button" id="lock-button" aria-label="Lock your data" title="Lock your data">↗</button></div>
+  </header>
+  <main id="app" hidden>
+    <section class="dashboard-heading">
+      <div><p class="eyebrow" id="today-label"></p><h1>Your money, moving forward.</h1><p class="welcome-copy">Small steps add up. Give every pound a direction.</p></div>
+      <div class="dashboard-actions"><div class="month-picker" aria-label="Choose dashboard month"><button class="icon-button" id="previous-month" aria-label="Previous month">‹</button><span id="month-label"></span><button class="icon-button" id="next-month" aria-label="Next month">›</button></div><button class="button button-primary" id="add-button">＋ Add transaction</button></div>
+    </section>
+    <nav class="view-tabs" aria-label="Finance views">
+      <button class="view-tab active" id="overview-tab" type="button" aria-current="page">Overview</button>
+      <button class="view-tab" id="spending-tab" type="button">Spending breakdown</button>
+      <button class="view-tab" id="budgets-tab" type="button">Budgets</button>
+    </nav>
+    <section id="overview-page" class="app-page">
+    <section class="summary-grid" aria-label="Monthly summary">
+      <article class="summary-card summary-strong"><div class="card-label" id="spent-label">Spent this month</div><div class="summary-value" id="spent-value">£0.00</div><div class="summary-foot" id="spent-note">Across all categories</div></article>
+      <article class="summary-card"><div class="card-label" id="income-label">Income this month</div><div class="summary-value" id="income-value">£0.00</div><div class="summary-foot" id="income-note">Money coming in</div></article>
+      <article class="summary-card"><div class="card-label">Cash flow</div><div class="summary-value" id="flow-value">£0.00</div><div class="summary-foot" id="flow-note">Income less spending</div></article>
+    </section>
+    <section class="insights-grid" aria-label="Spending insights">
+      <article class="panel insight-panel trend-panel"><div class="section-heading"><div><p class="eyebrow">YOUR SPENDING RHYTHM</p><h2>Week by week</h2></div><span class="insight-caption" id="trend-caption"></span></div><div id="weekly-chart" class="weekly-chart"></div></article>
+      <article class="panel insight-panel"><div class="section-heading"><div><p class="eyebrow">WHERE IT GOES</p><h2>Top categories</h2></div></div><div id="category-breakdown" class="category-breakdown"></div></article>
+      <article class="panel insight-panel insight-summary-panel"><div class="section-heading"><div><p class="eyebrow">A CLOSER LOOK</p><h2>Monthly insights</h2></div></div><div id="monthly-insights" class="monthly-insights"></div></article>
+    </section>
+    <section class="content-grid">
+      <section class="panel transactions-panel">
+        <div class="section-heading"><div><p class="eyebrow">YOUR MONEY STORY</p><h2>Transactions</h2><p class="transaction-period" id="transaction-period"></p></div></div>
+        <div class="filters">
+          <label class="search-label"><span aria-hidden="true">⌕</span><input id="search-input" type="search" placeholder="Search transactions" aria-label="Search transactions"></label>
+          <label><span class="sr-only">Filter by category</span><select id="category-filter"><option value="">All categories</option></select></label>
+          <label><span class="sr-only">Filter from date</span><input id="date-from" type="date" aria-label="Filter from date"></label>
+          <label><span class="sr-only">Filter through date</span><input id="date-to" type="date" aria-label="Filter through date"></label>
+          <button class="text-button" id="clear-filters">Clear</button>
+        </div>
+        <div id="transaction-list" class="transaction-list"></div>
+        <p class="empty-state" id="transactions-empty" hidden>No transactions yet. Your next small step starts here.</p>
+      </section>
+      <aside class="side-column">
+        <section class="panel">
+          <div class="section-heading"><div><p class="eyebrow">MAKE IT YOURS</p><h2>Categories</h2></div><button class="icon-button" id="category-button" aria-label="Add a category">＋</button></div>
+          <div id="category-list" class="category-list"></div>
+        </section>
+        <section class="panel">
+          <div class="section-heading"><div><p class="eyebrow">ON AUTOPILOT</p><h2>Recurring</h2></div><button class="icon-button" id="recurring-button" aria-label="Add a recurring transaction">＋</button></div>
+          <div id="recurring-list" class="recurring-list"></div>
+        </section>
+        <button class="button button-outline export-button" id="csv-button">↓ &nbsp; Export transactions as CSV</button>
+      </aside>
+    </section>
+    </section>
+    <section id="spending-page" class="app-page" hidden>
+      <div class="page-intro"><p class="eyebrow">THE DETAIL BEHIND THE TOTAL</p><h2>Where your money goes</h2><p>Explore every pound by category and subcategory for the selected month.</p></div>
+      <div id="spending-breakdown" class="spending-breakdown"></div>
+    </section>
+    <section id="budgets-page" class="app-page" hidden>
+      <div class="page-intro"><p class="eyebrow">PLAN AT YOUR OWN PACE</p><h2>Monthly budgets</h2><p>A quieter space to set limits and check your progress whenever you need it.</p></div>
+      <div class="section-heading budget-page-heading"><span id="budget-month-label" class="budget-month-label"></span><button class="button button-primary" id="budget-button">＋ Add budget</button></div>
+      <div id="budget-list" class="budget-list"></div>
+    </section>
+    <footer><span>Made for your eyes only. <span id="storage-status" role="status">Checking encrypted storage…</span></span><button class="text-button" id="privacy-button">Privacy &amp; security</button></footer>
+  </main>
+
+  <section id="unlock-screen" class="unlock-screen">
+    <div class="unlock-card">
+      <a class="brand unlock-brand" href="#"><img class="brand-mark" src="assets/momentum-icon.svg" alt=""> Momentum</a>
+      <div class="unlock-illustration" aria-hidden="true">↗</div>
+      <p class="eyebrow">YOUR MONEY, IN MOTION</p>
+      <h1 id="unlock-title">Make progress feel possible.</h1>
+      <p id="unlock-description">Create a passphrase to encrypt your data on this device. Only you can unlock it.</p>
+      <form id="unlock-form">
+        <label class="field-label" for="passphrase">Passphrase</label>
+        <input id="passphrase" type="password" autocomplete="current-password" minlength="12" required placeholder="At least 12 characters">
+        <div id="confirm-wrap" hidden><label class="field-label" for="confirm-passphrase">Confirm passphrase</label><input id="confirm-passphrase" type="password" autocomplete="new-password" minlength="12"></div>
+        <p class="form-error" id="unlock-error" role="alert"></p>
+        <p class="unlock-status" id="unlock-status" role="status" aria-live="polite" hidden><span class="unlock-spinner" aria-hidden="true"></span><span id="unlock-status-text"></span></p>
+        <button class="button button-primary full-button" id="unlock-submit" type="submit">Create my private space</button>
+      </form>
+      <label class="button button-outline full-button import-button" for="backup-file">Restore from encrypted backup</label><input id="backup-file" type="file" accept=".json,application/json" hidden>
+      <p class="unlock-note">Your passphrase cannot be recovered. Without it or an encrypted backup, your data is permanently inaccessible.</p>
+    </div>
+  </section>
+  <dialog id="transaction-dialog" class="app-dialog"><form id="transaction-form" method="dialog"><div class="dialog-heading"><h2 id="transaction-dialog-title">Add transaction</h2><button class="icon-button" type="button" data-close aria-label="Close">×</button></div>
+    <input type="hidden" id="transaction-id"><div class="form-grid">
+      <label class="field-label" for="transaction-type">Type<select id="transaction-type"><option value="expense">Expense</option><option value="income">Income</option></select></label>
+      <label class="field-label" for="transaction-amount">Amount (£)<input id="transaction-amount" type="number" min="0.01" step="0.01" required placeholder="0.00" inputmode="decimal"></label>
+      <label class="field-label">Description<input id="transaction-description" maxlength="100" required placeholder="e.g. Lunch with friends"></label>
+      <label class="field-label">Date<input id="transaction-date" type="date" required></label>
+      <div class="field-label category-picker-field"><span id="transaction-category-label">Category (required)</span><div id="transaction-category-picker" class="category-picker" aria-labelledby="transaction-category-label"></div><span class="category-picker-hint">Required: choose a specific subcategory. Parent names are for grouping only.</span><input id="transaction-category" type="hidden"></div>
+      <label class="field-label transaction-notes-field" for="transaction-notes">Comments or extra details (optional)<textarea id="transaction-notes" maxlength="1000" rows="3" placeholder="Add any extra details you want to remember"></textarea></label>
+      <label class="checkbox-field"><input id="transaction-recurring" type="checkbox"> Repeat every month</label>
+    </div><p class="form-error" id="transaction-error" role="alert"></p><div class="dialog-actions"><button type="button" class="button button-outline" data-close>Cancel</button><button class="button button-primary">Save transaction</button></div>
+  </form></dialog>
+  <dialog id="budget-dialog" class="app-dialog"><form id="budget-form" method="dialog"><div class="dialog-heading"><h2>Set a monthly budget</h2><button class="icon-button" type="button" data-close aria-label="Close">×</button></div>
+    <label class="field-label">Category<select id="budget-category"></select></label><label class="field-label">Monthly limit (£)<input id="budget-amount" type="number" min="0.01" step="0.01" required placeholder="0.00"></label><p class="form-error" id="budget-error" role="alert"></p><div class="dialog-actions"><button type="button" class="button button-outline" data-close>Cancel</button><button class="button button-primary">Save budget</button></div>
+  </form></dialog>
+  <dialog id="category-dialog" class="app-dialog"><form id="category-form" method="dialog"><div class="dialog-heading"><h2 id="category-dialog-title">Add category</h2><button class="icon-button" type="button" data-close aria-label="Close">×</button></div>
+    <input id="category-id" type="hidden"><label class="field-label">Name<input id="category-name" maxlength="40" required placeholder="e.g. Food"></label><label class="field-label">Parent category<select id="category-parent"><option value="">None — top-level category</option></select></label><p class="form-error" id="category-error" role="alert"></p><div class="dialog-actions"><button type="button" class="button button-outline" data-close>Cancel</button><button class="button button-primary">Save category</button></div>
+  </form></dialog>
+  <dialog id="category-delete-dialog" class="app-dialog"><form id="category-delete-form" method="dialog"><div class="dialog-heading"><h2>Delete category</h2><button class="icon-button" type="button" data-close aria-label="Close">×</button></div>
+    <p id="category-delete-copy" class="category-delete-copy"></p><label class="field-label" for="category-replacement">Move its contents to<select id="category-replacement" required></select></label><p class="form-error" id="category-delete-error" role="alert"></p><div class="dialog-actions"><button type="button" class="button button-outline" data-close>Cancel</button><button class="button button-primary category-delete-confirm">Delete category</button></div>
+  </form></dialog>
+  <dialog id="privacy-dialog" class="app-dialog privacy-dialog"><form method="dialog"><div class="dialog-heading"><h2>Your privacy, by design.</h2><button class="icon-button" type="button" data-close aria-label="Close">×</button></div><p>All finance records are encrypted with AES-256-GCM before they are saved. Your passphrase derives the encryption key using PBKDF2-SHA-256 with a random salt and 600,000 iterations. Each save uses a fresh random encryption nonce.</p><p>There are no accounts, bank connections, remote servers, transaction uploads, analytics, or tracking. With the Windows launcher, each encrypted save is also stored outside the browser profile on this device and automatically loaded when Momentum opens. The local-only launcher never receives unencrypted finance data. The app shell can be cached for offline use; your decrypted data exists in memory only while unlocked.</p><p><strong>Keep a portable backup too.</strong> An encrypted backup is a passphrase-protected copy that you can move to another device and restore from this screen. The CSV export is useful for spreadsheets but is plaintext: store and share it carefully.</p><p><strong>If you forget your passphrase and don't have an encrypted backup, nobody can recover your data.</strong> This browser-based app cannot protect data from malware, compromised devices, browser extensions, or someone with access to an unlocked device. Browser storage or files may also be cleared or deleted.</p><div class="dialog-actions"><button class="button button-primary">Close</button></div></form></dialog>
+  <dialog id="change-passphrase-dialog" class="app-dialog"><form id="change-passphrase-form" method="dialog"><div class="dialog-heading"><h2>Change your passphrase</h2><button class="icon-button" type="button" data-close aria-label="Close">×</button></div>
+    <p class="passphrase-help">Confirm your current passphrase, then choose a new one. Your encrypted vault will be re-encrypted; the old passphrase will no longer unlock it.</p>
+    <label class="field-label" for="current-passphrase">Current passphrase<input id="current-passphrase" type="password" autocomplete="current-password" required></label>
+    <label class="field-label" for="new-passphrase">New passphrase<input id="new-passphrase" type="password" autocomplete="new-password" minlength="12" required placeholder="At least 12 characters"></label>
+    <label class="field-label" for="confirm-new-passphrase">Confirm new passphrase<input id="confirm-new-passphrase" type="password" autocomplete="new-password" minlength="12" required placeholder="Enter the new passphrase again"></label>
+    <p class="form-error" id="change-passphrase-error" role="alert"></p>
+    <div class="dialog-actions"><button type="button" class="button button-outline" data-close>Cancel</button><button class="button button-primary" id="change-passphrase-submit">Update passphrase</button></div>
+  </form></dialog>
+</body>
+</html>
