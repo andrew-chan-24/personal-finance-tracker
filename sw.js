@@ -1,6 +1,6 @@
 "use strict";
-const CACHE_NAME = "goodroot-shell-v11";
-const SHELL = ["./", "./index.html", "./styles.css", "./app.js", "./manifest.webmanifest"];
+const CACHE_NAME = "momentum-shell-v19";
+const SHELL = ["./", "./index.html", "./styles.css", "./app.js", "./manifest.webmanifest", "./assets/momentum-icon.svg", "./assets/momentum-icon-192.png", "./assets/momentum-icon-512.png"];
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));
 });

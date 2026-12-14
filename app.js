@@ -17,6 +17,9 @@ let database = null;
 let idleTimer = null;
 let selectedDashboardMonth = monthKey();
 let localVaultFileAvailable = false;
+let launcherSessionId = null;
+let launcherHeartbeat = null;
+let pendingCategoryDeletionId = null;
 
 const money = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP" });
 const categoryIcons = { Food: "◉", Transport: "↗", Toiletries: "◇", Utilities: "⌂", Lifestyle: "✳", Miscellaneous: "·", Income: "↗" };
@@ -70,6 +73,38 @@ async function writeLocalVaultFile(envelope) {
     body: JSON.stringify({ app: "goodroot", envelope })
   });
   if (!response.ok) throw new Error(`The automatic encrypted file copy could not be saved (HTTP ${response.status}).`);
+}
+
+async function sendLauncherSession(action, keepalive = false) {
+  if (!launcherSessionId) return;
+  const body = JSON.stringify({ id: launcherSessionId, action });
+  try {
+    const response = await fetch("./api/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+      keepalive
+    });
+    if (!response.ok) throw new Error(`Local app session request failed (HTTP ${response.status}).`);
+  } catch (error) {
+    if (!keepalive) console.warn("The launcher could not update its tab status:", error);
+  }
+}
+
+function startLauncherSession() {
+  if (!window.isSecureContext || !window.crypto?.randomUUID) return;
+  launcherSessionId = crypto.randomUUID();
+  void sendLauncherSession("open");
+  launcherHeartbeat = window.setInterval(() => void sendLauncherSession("open"), 5000);
+}
+
+function closeLauncherSession() {
+  if (!launcherSessionId) return;
+  window.clearInterval(launcherHeartbeat);
+  const body = new Blob([JSON.stringify({ id: launcherSessionId, action: "close" })], { type: "application/json" });
+  const sent = navigator.sendBeacon("./api/session", body);
+  if (!sent) void sendLauncherSession("close", true);
+  launcherSessionId = null;
 }
 
 async function writeEncryptedCopies(envelope) {
@@ -267,9 +302,17 @@ function setUnlockMode(isNew) {
   $("confirm-passphrase").required = isNew;
   $("unlock-submit").textContent = isNew ? "Create my private space" : "Unlock my private space";
   $("passphrase").autocomplete = isNew ? "new-password" : "current-password";
+  $("unlock-error").textContent = "";
+  setUnlockStatus("");
 }
 
 function showError(element, message) { element.textContent = message; }
+
+function setUnlockStatus(message) {
+  $("unlock-status-text").textContent = message;
+  $("unlock-status").hidden = !message;
+  $("unlock-form").setAttribute("aria-busy", message ? "true" : "false");
+}
 
 function monthKey(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
@@ -759,10 +802,17 @@ function renderCategories() {
     name.textContent = depth ? `↳ ${category.name}` : category.name;
     const edit = document.createElement("button");
     edit.type = "button";
+    edit.className = "category-edit";
     edit.textContent = "Edit";
     edit.setAttribute("aria-label", `Edit ${category.name} ${depth ? "subcategory" : "category"}`);
     edit.addEventListener("click", () => openCategoryDialog(category));
-    row.append(name, edit);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "category-delete";
+    remove.textContent = "Delete";
+    remove.setAttribute("aria-label", `Delete ${category.name} ${depth ? "subcategory" : "category"}`);
+    remove.addEventListener("click", () => openCategoryDeleteDialog(category));
+    row.append(name, edit, remove);
     group.append(row);
     for (const child of vault.categories.filter((item) => item.parentId === category.id)) {
       appendBranch(child, group, depth + 1);
@@ -774,6 +824,74 @@ function renderCategories() {
     appendBranch(parent, group, 0);
     host.append(group);
   }
+}
+
+function categoryHasReferences(categoryId) {
+  return vault.transactions.some((item) => item.categoryId === categoryId) ||
+    vault.recurring.some((item) => item.categoryId === categoryId) ||
+    vault.budgets.some((item) => item.categoryId === categoryId);
+}
+
+function deleteCategoryFromVault(category, replacementId = null) {
+  const parent = category.parentId ? categoryById(category.parentId) : null;
+  const children = vault.categories.filter((item) => item.parentId === category.id);
+  let destination = parent;
+
+  if (!parent && (children.length || categoryHasReferences(category.id))) {
+    destination = categoryById(replacementId);
+    if (!destination || destination.id === category.id || destination.parentId ||
+      (children.length && destination.name.toLocaleLowerCase() === "miscellaneous")) {
+      throw new Error("Choose a valid replacement top-level category.");
+    }
+  }
+  if (category.parentId && !parent) throw new Error("This subcategory has no valid parent category.");
+
+  if (destination) {
+    for (const item of [...vault.transactions, ...vault.recurring, ...vault.budgets]) {
+      if (item.categoryId === category.id) item.categoryId = destination.id;
+    }
+    for (const child of children) child.parentId = destination.id;
+  }
+  vault.categories = vault.categories.filter((item) => item.id !== category.id);
+}
+
+function openCategoryDeleteDialog(category) {
+  const parent = category.parentId ? categoryById(category.parentId) : null;
+  if (category.parentId) {
+    if (!parent) {
+      window.alert("This subcategory has no valid parent category and cannot be safely deleted.");
+      return;
+    }
+    const children = vault.categories.filter((item) => item.parentId === category.id).length;
+    const warning = `Delete "${category.name}"? Its transactions, recurring entries, and budgets will be moved to "${parent.name}"${children ? `, and its ${children} child categor${children === 1 ? "y will" : "ies will"} be moved under that parent` : ""}.`;
+    if (!window.confirm(warning)) return;
+    deleteCategoryFromVault(category);
+    void persistAndRender();
+    return;
+  }
+
+  const children = vault.categories.filter((item) => item.parentId === category.id);
+  const hasReferences = categoryHasReferences(category.id);
+  if (!children.length && !hasReferences) {
+    if (!window.confirm(`Delete "${category.name}"? This category has no transactions, recurring entries, budgets, or subcategories.`)) return;
+    deleteCategoryFromVault(category);
+    void persistAndRender();
+    return;
+  }
+
+  const replacements = vault.categories.filter((item) =>
+    !item.parentId && item.id !== category.id &&
+    !(children.length && item.name.toLocaleLowerCase() === "miscellaneous"));
+  if (!replacements.length) {
+    window.alert("Add another top-level category before deleting this one so its contents can be kept.");
+    return;
+  }
+
+  pendingCategoryDeletionId = category.id;
+  $("category-delete-copy").textContent = `Deleting "${category.name}" requires a replacement. Its transactions, recurring entries, and budgets will be moved there, and its subcategories will be moved under it.`;
+  renderSelect($("category-replacement"), replacements, "Choose a replacement category");
+  $("category-delete-error").textContent = "";
+  $("category-delete-dialog").showModal();
 }
 
 function renderBudgets(monthTransactions) {
@@ -987,9 +1105,57 @@ async function unlock(passphrase, isNew) {
   $("confirm-passphrase").value = "";
   $("unlock-screen").hidden = true;
   $("app").hidden = false;
+  $("change-passphrase-button").hidden = false;
+  $("change-passphrase-button").hidden = false;
   armIdleLock();
   await materializeRecurring();
   render();
+}
+
+async function updateVaultPassphrase(currentPassphrase, newPassphrase) {
+  const currentEnvelope = await readEnvelope();
+  if (!currentEnvelope) throw new Error("The encrypted vault could not be found.");
+  const oldKey = await deriveKey(currentPassphrase, base64ToBytes(currentEnvelope.salt));
+  let storedVault;
+  try {
+    storedVault = await decryptVault(currentEnvelope, oldKey);
+  } catch {
+    throw new Error("Your current passphrase is incorrect.");
+  }
+  if (!validateVault(storedVault)) throw new Error("The encrypted vault data is invalid.");
+  if (JSON.stringify(storedVault) !== JSON.stringify(vault)) {
+    throw new Error("The saved vault changed in another tab. Close other Momentum tabs, reopen this one, and try again.");
+  }
+  if (currentPassphrase === newPassphrase) throw new Error("Choose a new passphrase different from your current one.");
+
+  const newSalt = crypto.getRandomValues(new Uint8Array(16));
+  const newKey = await deriveKey(newPassphrase, newSalt);
+  const newEnvelope = await encryptVault(vault, newKey, newSalt);
+  let externalCopySaved = false;
+  if (localVaultFileAvailable) {
+    await writeLocalVaultFile(newEnvelope);
+    externalCopySaved = true;
+  }
+  try {
+    await writeBrowserEnvelope(newEnvelope);
+  } catch (error) {
+    if (!externalCopySaved) throw new Error(`The encrypted vault could not be re-encrypted in browser storage: ${error.message}`);
+    cryptoKey = newKey;
+    $("storage-status").textContent = "Passphrase changed · browser copy will refresh on next launch";
+    $("change-passphrase-dialog").close();
+    lockVault();
+    window.alert("The new passphrase was saved to the encrypted local vault file, but the browser copy could not be updated. Momentum has been locked. Reopen it and use your new passphrase.");
+    return;
+  }
+
+  cryptoKey = newKey;
+  $("storage-status").textContent = localVaultFileAvailable
+    ? "Passphrase changed · encrypted vault saved automatically"
+    : "Passphrase changed · encrypted vault saved in this browser";
+  $("current-passphrase").value = "";
+  $("new-passphrase").value = "";
+  $("confirm-new-passphrase").value = "";
+  $("change-passphrase-dialog").close();
 }
 
 function armIdleLock() {
@@ -1004,6 +1170,7 @@ function lockVault() {
   window.clearTimeout(idleTimer);
   $("app").hidden = true;
   $("unlock-screen").hidden = false;
+  $("change-passphrase-button").hidden = true;
   $("passphrase").value = "";
   $("confirm-passphrase").value = "";
   $("unlock-error").textContent = "";
@@ -1051,7 +1218,7 @@ function downloadFile(filename, contents, type) {
 async function exportBackup() {
   try {
     const envelope = await readEnvelope();
-    downloadFile(`goodroot-backup-${localDateKey(new Date())}.json`, `${JSON.stringify({ app: "goodroot", ...envelope }, null, 2)}\n`, "application/json");
+    downloadFile(`momentum-backup-${localDateKey(new Date())}.json`, `${JSON.stringify({ app: "goodroot", ...envelope }, null, 2)}\n`, "application/json");
   } catch (error) { window.alert(`The encrypted backup could not be exported: ${error.message}`); }
 }
 
@@ -1066,15 +1233,19 @@ function exportCsv() {
   const lines = vault.transactions.slice().sort((a, b) => a.date.localeCompare(b.date)).map((item) => [
     item.date, item.type, item.description, item.notes || "", categoryPath(item.categoryId), item.amount.toFixed(2), item.recurringId ? "Yes" : "No"
   ]);
-  downloadFile(`goodroot-transactions-${localDateKey(new Date())}.csv`, [header, ...lines].map((row) => row.map(csvCell).join(",")).join("\r\n"), "text/csv;charset=utf-8");
+  downloadFile(`momentum-transactions-${localDateKey(new Date())}.csv`, [header, ...lines].map((row) => row.map(csvCell).join(",")).join("\r\n"), "text/csv;charset=utf-8");
 }
 
 async function restoreBackup(file) {
   const error = $("unlock-error");
+  const submit = $("unlock-submit");
+  submit.disabled = true;
+  error.textContent = "";
+  setUnlockStatus("Restoring your encrypted backup…");
   try {
     const backup = JSON.parse(await file.text());
     const { app, ...envelope } = backup;
-    if (app !== "goodroot") throw new Error("This isn't a Goodroot encrypted backup.");
+    if (app !== "goodroot") throw new Error("This isn't a Momentum encrypted backup.");
     const passphrase = $("passphrase").value;
     if (!passphrase) throw new Error("Enter the backup passphrase first.");
     const key = await deriveKey(passphrase, base64ToBytes(envelope.salt));
@@ -1104,8 +1275,11 @@ async function restoreBackup(file) {
     await materializeRecurring();
     render();
   } catch (restoreError) {
+    setUnlockStatus("");
     showError(error, restoreError.message || "The encrypted backup could not be restored.");
   } finally {
+    setUnlockStatus("");
+    submit.disabled = false;
     $("backup-file").value = "";
   }
 }
@@ -1113,26 +1287,33 @@ async function restoreBackup(file) {
 function bindEvents() {
   $("unlock-form").addEventListener("submit", async (event) => {
     event.preventDefault();
-    $("unlock-submit").disabled = true;
+    const submit = $("unlock-submit");
+    submit.disabled = true;
+    $("unlock-error").textContent = "";
+    setUnlockStatus("Checking your encrypted data…");
     try {
       const passphrase = $("passphrase").value;
       const isNew = !(await readEnvelope());
       if (isNew && passphrase !== $("confirm-passphrase").value) {
+        setUnlockStatus("");
         showError($("unlock-error"), "The passphrases don't match. Please re-enter them.");
         return;
       }
       if (isNew && passphrase.length < 12) {
+        setUnlockStatus("");
         showError($("unlock-error"), "Choose a passphrase with at least 12 characters.");
         return;
       }
-      showError($("unlock-error"), isNew ? "Creating your encrypted vault…" : "Unlocking your vault…");
+      setUnlockStatus(isNew ? "Creating your encrypted vault…" : "Unlocking your encrypted data…");
+      await new Promise((resolve) => requestAnimationFrame(resolve));
       await unlock(passphrase, isNew);
     } catch (error) {
       cryptoKey = null;
       vault = null;
+      setUnlockStatus("");
       showError($("unlock-error"), error.message || "The vault could not be unlocked.");
     }
-    finally { $("unlock-submit").disabled = false; }
+    finally { submit.disabled = false; }
   });
   $("previous-month").addEventListener("click", () => {
     selectedDashboardMonth = shiftMonthKey(selectedDashboardMonth, -1);
@@ -1160,6 +1341,33 @@ function bindEvents() {
   });
   $("category-button").addEventListener("click", () => openCategoryDialog(null));
   $("recurring-button").addEventListener("click", () => openTransactionDialog(null, true));
+  $("category-delete-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const category = categoryById(pendingCategoryDeletionId);
+    const replacementId = $("category-replacement").value;
+    if (!category || !replacementId) {
+      showError($("category-delete-error"), "Choose a replacement category.");
+      return;
+    }
+    const replacement = categoryById(replacementId);
+    if (!replacement || replacement.parentId || replacement.id === category.id) {
+      showError($("category-delete-error"), "Choose a different top-level category.");
+      return;
+    }
+    const children = vault.categories.filter((item) => item.parentId === category.id);
+    if (children.length && replacement.name.toLocaleLowerCase() === "miscellaneous") {
+      showError($("category-delete-error"), "Miscellaneous cannot contain subcategories. Choose another category.");
+      return;
+    }
+    if (!window.confirm(`Delete "${category.name}" and move its contents to "${replacement.name}"?`)) return;
+    deleteCategoryFromVault(category, replacement.id);
+    pendingCategoryDeletionId = null;
+    $("category-delete-dialog").close();
+    await persistAndRender();
+  });
+  $("category-delete-dialog").addEventListener("close", () => {
+    pendingCategoryDeletionId = null;
+  });
   $("transaction-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const amount = Number($("transaction-amount").value);
@@ -1251,6 +1459,43 @@ function bindEvents() {
     renderTransactions();
   });
   $("backup-button").addEventListener("click", exportBackup);
+  $("change-passphrase-button").addEventListener("click", () => {
+    $("current-passphrase").value = "";
+    $("new-passphrase").value = "";
+    $("confirm-new-passphrase").value = "";
+    $("change-passphrase-error").textContent = "";
+    $("change-passphrase-dialog").showModal();
+    $("current-passphrase").focus();
+  });
+  $("change-passphrase-dialog").addEventListener("close", () => {
+    $("current-passphrase").value = "";
+    $("new-passphrase").value = "";
+    $("confirm-new-passphrase").value = "";
+  });
+  $("change-passphrase-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const currentPassphrase = $("current-passphrase").value;
+    const newPassphrase = $("new-passphrase").value;
+    const confirmation = $("confirm-new-passphrase").value;
+    if (newPassphrase.length < 12) {
+      showError($("change-passphrase-error"), "Choose a new passphrase with at least 12 characters.");
+      return;
+    }
+    if (newPassphrase !== confirmation) {
+      showError($("change-passphrase-error"), "The new passphrases do not match.");
+      return;
+    }
+    const submit = $("change-passphrase-submit");
+    submit.disabled = true;
+    showError($("change-passphrase-error"), "Re-encrypting your private vault…");
+    try {
+      await updateVaultPassphrase(currentPassphrase, newPassphrase);
+    } catch (error) {
+      showError($("change-passphrase-error"), error.message || "The passphrase could not be changed.");
+    } finally {
+      submit.disabled = false;
+    }
+  });
   $("csv-button").addEventListener("click", exportCsv);
   $("lock-button").addEventListener("click", lockVault);
   $("privacy-button").addEventListener("click", () => $("privacy-dialog").showModal());
@@ -1262,7 +1507,11 @@ function bindEvents() {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden" && vault) lockVault();
   });
-  window.addEventListener("pagehide", () => { vault = null; cryptoKey = null; });
+  window.addEventListener("pagehide", () => {
+    closeLauncherSession();
+    vault = null;
+    cryptoKey = null;
+  });
 }
 
 function setActivePage(page) {
@@ -1280,12 +1529,13 @@ function setActivePage(page) {
 async function start() {
   if (!window.isSecureContext || !window.crypto?.subtle || !window.indexedDB) {
     $("unlock-title").textContent = "A secure browser is needed.";
-    $("unlock-description").textContent = "Goodroot needs a secure context with Web Crypto and IndexedDB. Open it on localhost or through HTTPS.";
+    $("unlock-description").textContent = "Momentum needs a secure context with Web Crypto and IndexedDB. Open it on localhost or through HTTPS.";
     $("unlock-form").hidden = true;
     $("backup-file").hidden = true;
     return;
   }
   try {
+    startLauncherSession();
     database = await openDatabase();
     await initializeLocalVaultFile();
     setUnlockMode(!(await readEnvelope()));
@@ -1293,9 +1543,13 @@ async function start() {
     if ("serviceWorker" in navigator) void navigator.serviceWorker.register("./sw.js").catch((error) => console.warn("Offline caching is unavailable:", error));
   } catch (error) {
     $("unlock-title").textContent = "Private storage is unavailable.";
-    $("unlock-description").textContent = `Goodroot could not open encrypted browser storage: ${error.message}`;
+    $("unlock-description").textContent = `Momentum could not open encrypted browser storage: ${error.message}`;
     $("unlock-form").hidden = true;
   }
 }
+
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) startLauncherSession();
+});
 
 void start();

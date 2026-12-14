@@ -1,0 +1,6 @@
+.impeccable/
+*.csv
+*-backup-*.json
+vault*.json
+Thumbs.db
+.DS_Store
